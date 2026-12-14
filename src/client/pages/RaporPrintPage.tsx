@@ -246,7 +246,7 @@ export const RaporPrintPage: React.FC<{
                 className="rapor-sheet bg-white mx-auto shadow-md border border-slate-300 p-8 md:p-10 max-w-[210mm] text-black text-[11px] leading-[1.4]"
               >
                 {/* Header Identity Block (aligned with e-Rapor SMP Umum) */}
-                <div className="flex items-start gap-3 mb-4">
+                <div className="w-full flex items-start gap-3 mb-4">
                   {payload.school.logo_data && (
                     <img
                       src={payload.school.logo_data}
@@ -254,44 +254,43 @@ export const RaporPrintPage: React.FC<{
                       className="w-12 h-12 object-contain shrink-0"
                     />
                   )}
-                  <div className="flex-1 grid grid-cols-12 gap-x-4 text-[11px]">
-                    <div className="col-span-7 space-y-0.5">
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-4">Nama Murid</span>
-                        <span className="col-span-8 font-bold">: {st.name}</span>
-                      </div>
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-4">NIS/NISN</span>
-                        <span className="col-span-8 tabular-nums">
-                          : {st.nis || '-'} / {st.nisn || '-'}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-4">Sekolah</span>
-                        <span className="col-span-8 font-semibold uppercase">: {payload.school.name}</span>
-                      </div>
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-4">Alamat</span>
-                        <span className="col-span-8">: {payload.school.address}</span>
-                      </div>
+                  <div className="flex-1 min-w-0 flex justify-between items-start gap-x-6 text-[11px]">
+                    <div className="flex-1 min-w-0 grid grid-cols-[96px_auto_1fr] gap-y-0.5">
+                      <span>Nama Murid</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="font-bold min-w-0 break-words">{st.name}</span>
+
+                      <span>NIS/NISN</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="tabular-nums min-w-0 break-words">
+                        {st.nis || '-'} / {st.nisn || '-'}
+                      </span>
+
+                      <span>Sekolah</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="font-semibold uppercase min-w-0 break-words">{payload.school.name}</span>
+
+                      <span>Alamat</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="min-w-0 break-words">{payload.school.address}</span>
                     </div>
-                    <div className="col-span-5 space-y-0.5">
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-5">Kelas</span>
-                        <span className="col-span-7">: {st.class_name}</span>
-                      </div>
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-5">Fase</span>
-                        <span className="col-span-7">: {st.fase || payload.classInfo.fase || 'D'}</span>
-                      </div>
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-5">Semester</span>
-                        <span className="col-span-7">: {payload.semester.semester_number}</span>
-                      </div>
-                      <div className="grid grid-cols-12">
-                        <span className="col-span-5">Tahun Ajaran</span>
-                        <span className="col-span-7 tabular-nums">: {payload.semester.academic_year}</span>
-                      </div>
+
+                    <div className="shrink-0 ml-auto grid grid-cols-[auto_auto_auto] gap-y-0.5">
+                      <span className="whitespace-nowrap pr-4">Kelas</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="whitespace-nowrap">{st.class_name}</span>
+
+                      <span className="whitespace-nowrap pr-4">Fase</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="whitespace-nowrap">{st.fase || payload.classInfo.fase || 'D'}</span>
+
+                      <span className="whitespace-nowrap pr-4">Semester</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="whitespace-nowrap">{payload.semester.semester_number}</span>
+
+                      <span className="whitespace-nowrap pr-4">Tahun Ajaran</span>
+                      <span className="pr-1.5">:</span>
+                      <span className="tabular-nums whitespace-nowrap">{payload.semester.academic_year}</span>
                     </div>
                   </div>
                 </div>
