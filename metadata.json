@@ -1,0 +1,6 @@
+{
+  "name": "e-Rapor Kelas Olahraga - SMPN 1 Tambak",
+  "description": "Aplikasi pendamping e-Rapor SMP khusus untuk Kelas Khusus Olahraga SMP Negeri 1 Tambak, Banyumas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
