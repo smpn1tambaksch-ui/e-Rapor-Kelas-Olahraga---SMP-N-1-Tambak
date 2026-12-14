@@ -268,6 +268,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               </div>
               {navBtn('skill-saved', 'Nilai Tersimpan', BookCheck)}
               {navBtn('skill-check', 'Cek Penilaian', ClipboardCheck)}
+              {navBtn('homeroom-records', 'Kehadiran Latihan & Catatan', ClipboardCheck)}
               {(isGuruOr || isAdmin) && navBtn('pjok-input', 'Nilai Mapel Olahraga', Dumbbell)}
             </>
           )}
@@ -278,7 +279,6 @@ export const AppShell: React.FC<AppShellProps> = ({
                 MENU WALI KELAS
               </div>
               {navBtn('fitness-input', 'Input Kebugaran', Activity)}
-              {navBtn('homeroom-records', 'Kehadiran & Catatan', ClipboardCheck)}
               {navBtn('homeroom-check', 'Cek Penilaian Kelas', CheckSquare)}
               {navBtn('homeroom-progress', 'Perkembangan Nilai', TrendingUp)}
               {navBtn('rapor-print', 'Cetak Rapor', Printer)}

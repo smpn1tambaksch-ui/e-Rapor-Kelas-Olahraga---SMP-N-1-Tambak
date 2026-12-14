@@ -393,16 +393,18 @@ export const RaporPrintPage: React.FC<{
                   </table>
                 </div>
 
-                {/* Bagian C: Ketidakhadiran & Catatan Wali Kelas */}
+                {/* Bagian C: Ketidakhadiran Latihan & Catatan Pendamping Cabang Olahraga */}
                 <div className="mb-3 rapor-avoid-break">
-                  <div className="font-bold text-[11px] mb-1">C. Ketidakhadiran dan Catatan Wali Kelas</div>
+                  <div className="font-bold text-[11px] mb-1">
+                    C. Ketidakhadiran Latihan dan Catatan Pendamping Cabang Olahraga
+                  </div>
                   <div className="grid grid-cols-12 gap-3">
                     <div className="col-span-5">
                       <table className="w-full border-collapse border border-black text-[10.5px]">
                         <thead>
                           <tr>
                             <th colSpan={2} className="border border-black py-1 px-2 text-center bg-slate-100">
-                              Ketidakhadiran
+                              Ketidakhadiran Latihan
                             </th>
                           </tr>
                         </thead>
@@ -431,7 +433,7 @@ export const RaporPrintPage: React.FC<{
                     <div className="col-span-7">
                       <div className="border border-black h-full flex flex-col">
                         <div className="border-b border-black py-1 px-2 font-bold text-center bg-slate-100 text-[10.5px]">
-                          Catatan Wali Kelas
+                          Catatan Pendamping Cabang Olahraga
                         </div>
                         <div className="p-2 text-[10.5px] flex-1 min-h-[54px] whitespace-pre-line">
                           {rep.homeroom.wali_note || '-'}

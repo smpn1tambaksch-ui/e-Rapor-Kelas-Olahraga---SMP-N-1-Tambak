@@ -152,6 +152,68 @@ function normalizeNameKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+type PendampingAssignmentLite = {
+  cabor_id: number;
+  class_id: number | null;
+  student_ids_json: string | null;
+};
+
+function getAllowedSkillContext(db: ReturnType<typeof getDb>, user: AuthUser, semesterId: number) {
+  const allCabors = db.prepare(`SELECT * FROM cabor WHERE is_active = 1 ORDER BY sort_order, id`).all() as Array<{
+    id: number;
+    name: string;
+  }>;
+  const allClasses = db.prepare(`SELECT * FROM classes ORDER BY sort_order, id`).all() as Array<{
+    id: number;
+    name: string;
+    level: string;
+  }>;
+
+  if (hasAnyRole(user, ['admin', 'guru_olahraga'])) {
+    return { cabors: allCabors, classes: allClasses, assignments: null };
+  }
+
+  const assigns = db
+    .prepare(`SELECT * FROM pendamping_assignments WHERE semester_id = ? AND user_id = ?`)
+    .all(semesterId, user.id) as Array<{
+    cabor_id: number;
+    class_id: number | null;
+    student_ids_json: string | null;
+  }>;
+
+  const allowedCaborIds = new Set(assigns.map((a) => a.cabor_id));
+  const cabors = allCabors.filter((c) => allowedCaborIds.has(c.id));
+  return { cabors, classes: allClasses, assignments: assigns };
+}
+
+function filterStudentsByAssignment<T extends { id: number; class_id: number }>(
+  students: T[],
+  caborId: number,
+  assignments: PendampingAssignmentLite[] | null
+): T[] {
+  if (!assignments) return students;
+  const relevant = assignments.filter((a) => a.cabor_id === caborId);
+  if (relevant.length === 0) return [];
+  if (relevant.some((a) => !a.class_id && !a.student_ids_json)) {
+    return students;
+  }
+  const allowedIds = new Set<number>();
+  const allowedClassIds = new Set<number>();
+  for (const a of relevant) {
+    if (a.student_ids_json) {
+      try {
+        const parsed = JSON.parse(a.student_ids_json) as number[];
+        parsed.forEach((id) => allowedIds.add(id));
+      } catch {
+        // ignore
+      }
+    } else if (a.class_id) {
+      allowedClassIds.add(a.class_id);
+    }
+  }
+  return students.filter((s) => allowedIds.has(s.id) || allowedClassIds.has(s.class_id));
+}
+
 function computeMonitoringData(db: ReturnType<typeof getDb>, semesterId: number, user: AuthUser) {
   const school = db.prepare(`SELECT * FROM school_info WHERE id = 1`).get() as {
     high_threshold: number;
@@ -320,7 +382,84 @@ function computeMonitoringData(db: ReturnType<typeof getDb>, semesterId: number,
     }
   }
 
-  // 2. Progress Kebugaran, Kehadiran & Catatan per Kelas / Wali Kelas
+  // 1b. Progress Kehadiran Latihan & Catatan per Cabor & Pendamping
+  for (const cb of cabors) {
+    const cbAssigns = allAssignments.filter((a) => a.cabor_id === cb.id);
+    if (userIsPendampingOnly && !cbAssigns.some((a) => a.user_id === user.id)) {
+      continue;
+    }
+
+    const totalSt = (
+      db.prepare(`SELECT COUNT(*) as c FROM students WHERE is_active = 1 AND cabor_id = ?`).get(cb.id) as { c: number }
+    ).c;
+
+    const attFilledSt = (
+      db
+        .prepare(
+          `SELECT COUNT(DISTINCT hr.student_id) as c
+           FROM homeroom_records hr
+           JOIN students s ON s.id = hr.student_id
+           WHERE hr.semester_id = ? AND s.cabor_id = ? AND s.is_active = 1`
+        )
+        .get(semesterId, cb.id) as { c: number }
+    ).c;
+
+    const attPct = totalSt > 0 ? Math.round((attFilledSt / totalSt) * 1000) / 10 : 0;
+    const teacherNames = cbAssigns.map((a) => a.user_name).join(', ') || 'Belum ditugaskan';
+
+    monitoringRows.push({
+      no: rowNo++,
+      activity: `Input Kehadiran Latihan & Catatan ${cb.name} (${teacherNames})`,
+      category: 'Kelengkapan Pendamping Cabor',
+      filled: attFilledSt,
+      total: totalSt,
+      percent: attPct,
+      status: attFilledSt > 0 && attFilledSt >= totalSt ? 'Sudah dikerjakan' : 'Belum dikerjakan',
+    });
+
+    if (cbAssigns.length === 0) {
+      incompleteDetails.push({
+        teacher_name: 'Belum Ditugaskan',
+        role_label: 'Pendamping Cabor (Kehadiran Latihan & Catatan)',
+        target_label: cb.name,
+        filled: attFilledSt,
+        total: totalSt,
+        percent: attPct,
+      });
+    } else {
+      const rawCaborStudents = db
+        .prepare(`SELECT id, class_id FROM students WHERE is_active = 1 AND cabor_id = ?`)
+        .all(cb.id) as Array<{ id: number; class_id: number }>;
+
+      for (const assign of cbAssigns) {
+        const targetStudents = filterStudentsByAssignment(rawCaborStudents, cb.id, [assign]);
+        const tTotal = targetStudents.length;
+        let tFilled = 0;
+        if (tTotal > 0) {
+          tFilled = (
+            db
+              .prepare(
+                `SELECT COUNT(DISTINCT student_id) as c FROM homeroom_records
+                 WHERE semester_id = ?
+                 AND student_id IN (${targetStudents.map(() => '?').join(',')})`
+              )
+              .get(semesterId, ...targetStudents.map((s) => s.id)) as { c: number }
+          ).c;
+        }
+        const tPct = tTotal > 0 ? Math.round((tFilled / tTotal) * 1000) / 10 : 0;
+        incompleteDetails.push({
+          teacher_name: assign.user_name,
+          role_label: 'Pendamping Cabor (Kehadiran Latihan & Catatan)',
+          target_label: assign.class_name ? `${cb.name} (${assign.class_name})` : cb.name,
+          filled: tFilled,
+          total: tTotal,
+          percent: tPct,
+        });
+      }
+    }
+  }
+
+  // 2. Progress Kebugaran per Kelas / Wali Kelas
   const classes = db
     .prepare(
       `SELECT c.*, u.id as wali_id, u.full_name as wali_name
@@ -354,7 +493,7 @@ function computeMonitoringData(db: ReturnType<typeof getDb>, semesterId: number,
       db.prepare(`SELECT COUNT(*) as c FROM students WHERE is_active = 1 AND class_id = ?`).get(cls.id) as { c: number }
     ).c;
 
-    // Fitness filled: students who have at least 1 fitness score (or all active components? Let's count students with >= 1 fitness score, and also note completeness)
+    // Fitness filled: students who have at least 1 fitness score
     const fitFilled = (
       db
         .prepare(
@@ -386,38 +525,6 @@ function computeMonitoringData(db: ReturnType<typeof getDb>, semesterId: number,
       filled: fitFilled,
       total: totalClsSt,
       percent: fitPct,
-    });
-
-    const attFilled = (
-      db
-        .prepare(
-          `SELECT COUNT(DISTINCT hr.student_id) as c
-           FROM homeroom_records hr
-           JOIN students s ON s.id = hr.student_id
-           WHERE hr.semester_id = ? AND s.class_id = ? AND s.is_active = 1`
-        )
-        .get(semesterId, cls.id) as { c: number }
-    ).c;
-
-    const attPct = totalClsSt > 0 ? Math.round((attFilled / totalClsSt) * 1000) / 10 : 0;
-
-    monitoringRows.push({
-      no: rowNo++,
-      activity: `Input Kehadiran & Catatan Wali ${cls.name} (${waliLabel})`,
-      category: 'Kelengkapan Wali Kelas',
-      filled: attFilled,
-      total: totalClsSt,
-      percent: attPct,
-      status: attFilled > 0 && attFilled >= totalClsSt ? 'Sudah dikerjakan' : 'Belum dikerjakan',
-    });
-
-    incompleteDetails.push({
-      teacher_name: waliLabel,
-      role_label: 'Wali Kelas (Kehadiran & Catatan)',
-      target_label: cls.name,
-      filled: attFilled,
-      total: totalClsSt,
-      percent: attPct,
     });
   }
 
@@ -1736,62 +1843,6 @@ export function createApiRouter(): express.Router {
   });
 
   // ---------------- SKILL INPUT (PENDAMPING / GURU OLAHRAGA / ADMIN) ----------------
-  function getAllowedSkillContext(db: ReturnType<typeof getDb>, user: AuthUser, semesterId: number) {
-    const allCabors = db.prepare(`SELECT * FROM cabor WHERE is_active = 1 ORDER BY sort_order, id`).all() as Array<{
-      id: number;
-      name: string;
-    }>;
-    const allClasses = db.prepare(`SELECT * FROM classes ORDER BY sort_order, id`).all() as Array<{
-      id: number;
-      name: string;
-      level: string;
-    }>;
-
-    if (hasAnyRole(user, ['admin', 'guru_olahraga'])) {
-      return { cabors: allCabors, classes: allClasses, assignments: null };
-    }
-
-    const assigns = db
-      .prepare(`SELECT * FROM pendamping_assignments WHERE semester_id = ? AND user_id = ?`)
-      .all(semesterId, user.id) as Array<{
-      cabor_id: number;
-      class_id: number | null;
-      student_ids_json: string | null;
-    }>;
-
-    const allowedCaborIds = new Set(assigns.map((a) => a.cabor_id));
-    const cabors = allCabors.filter((c) => allowedCaborIds.has(c.id));
-    return { cabors, classes: allClasses, assignments: assigns };
-  }
-
-  function filterStudentsByAssignment(
-    students: Student[],
-    caborId: number,
-    assignments: Array<{ cabor_id: number; class_id: number | null; student_ids_json: string | null }> | null
-  ): Student[] {
-    if (!assignments) return students;
-    const relevant = assignments.filter((a) => a.cabor_id === caborId);
-    if (relevant.length === 0) return [];
-    if (relevant.some((a) => !a.class_id && !a.student_ids_json)) {
-      return students;
-    }
-    const allowedIds = new Set<number>();
-    const allowedClassIds = new Set<number>();
-    for (const a of relevant) {
-      if (a.student_ids_json) {
-        try {
-          const parsed = JSON.parse(a.student_ids_json) as number[];
-          parsed.forEach((id) => allowedIds.add(id));
-        } catch {
-          // ignore
-        }
-      } else if (a.class_id) {
-        allowedClassIds.add(a.class_id);
-      }
-    }
-    return students.filter((s) => allowedIds.has(s.id) || allowedClassIds.has(s.class_id));
-  }
-
   router.get('/skills/context', (req: AuthedRequest, res) => {
     const db = getDb();
     const ctx = getAllowedSkillContext(db, req.auth!.user, req.auth!.semester.id);
@@ -2768,79 +2819,187 @@ export function createApiRouter(): express.Router {
     }
   );
 
-  router.get('/homeroom/records', (req: AuthedRequest, res) => {
-    const classId = Number(req.query.classId);
-    const db = getDb();
-    const semId = req.auth!.semester.id;
-    const allowedClasses = getAllowedHomeroomClasses(db, req.auth!.user, semId);
-    if (!classId || !allowedClasses.some((c) => c.id === classId)) {
-      res.status(403).json({ error: 'Tidak memiliki akses ke kelas ini.' });
-      return;
+  // ---------------- KEHADIRAN LATIHAN & CATATAN PENDAMPING CABOR ----------------
+  router.get(
+    '/homeroom/records/context',
+    requireRole('admin', 'guru_olahraga', 'pendamping'),
+    (req: AuthedRequest, res) => {
+      const db = getDb();
+      const ctx = getAllowedSkillContext(db, req.auth!.user, req.auth!.semester.id);
+      res.json({ cabors: ctx.cabors, classes: ctx.classes });
     }
+  );
 
-    const rows = db
-      .prepare(
-        `SELECT s.id as student_id, s.name as student_name, s.nisn, s.nis, s.gender,
-                COALESCE(hr.sick_days, 0) as sick_days,
-                COALESCE(hr.permission_days, 0) as permission_days,
-                COALESCE(hr.absent_days, 0) as absent_days,
-                COALESCE(hr.wali_note, '') as wali_note,
-                CASE WHEN hr.id IS NOT NULL THEN 1 ELSE 0 END as has_record
-         FROM students s
-         LEFT JOIN homeroom_records hr ON hr.student_id = s.id AND hr.semester_id = ?
-         WHERE s.is_active = 1 AND s.class_id = ?
-         ORDER BY s.name`
-      )
-      .all(semId, classId);
-
-    res.json({
-      rows,
-      input_open: Boolean(req.auth!.semester.input_open) || hasAnyRole(req.auth!.user, ['admin']),
-    });
-  });
-
-  router.post('/homeroom/records', requireRole('admin', 'wali_kelas', 'guru_olahraga'), (req: AuthedRequest, res) => {
-    const sem = req.auth!.semester;
-    if (!sem.input_open && !hasAnyRole(req.auth!.user, ['admin'])) {
-      res.status(403).json({ error: 'Input data sedang ditutup oleh Administrator.' });
-      return;
-    }
-    const { classId, entries } = req.body ?? {};
-    const db = getDb();
-    const allowedClasses = getAllowedHomeroomClasses(db, req.auth!.user, sem.id);
-    if (!classId || !allowedClasses.some((c) => c.id === Number(classId)) || !Array.isArray(entries)) {
-      res.status(403).json({ error: 'Data tidak valid atau tidak memiliki akses ke kelas ini.' });
-      return;
-    }
-
-    const upsert = db.prepare(`
-      INSERT INTO homeroom_records (semester_id, student_id, sick_days, permission_days, absent_days, wali_note, updated_by, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(semester_id, student_id) DO UPDATE SET
-        sick_days = excluded.sick_days,
-        permission_days = excluded.permission_days,
-        absent_days = excluded.absent_days,
-        wali_note = excluded.wali_note,
-        updated_by = excluded.updated_by,
-        updated_at = CURRENT_TIMESTAMP
-    `);
-
-    const tx = db.transaction(() => {
-      for (const e of entries) {
-        upsert.run(
-          sem.id,
-          Number(e.student_id),
-          Math.max(0, parseInt(String(e.sick_days ?? 0), 10) || 0),
-          Math.max(0, parseInt(String(e.permission_days ?? 0), 10) || 0),
-          Math.max(0, parseInt(String(e.absent_days ?? 0), 10) || 0),
-          String(e.wali_note || '').trim(),
-          req.auth!.user.id
-        );
+  router.get(
+    '/homeroom/records',
+    requireRole('admin', 'guru_olahraga', 'pendamping'),
+    (req: AuthedRequest, res) => {
+      const caborId = Number(req.query.caborId);
+      const classId = req.query.classId ? Number(req.query.classId) : null;
+      if (!caborId) {
+        res.status(400).json({ error: 'Pilih cabang olahraga terlebih dahulu.' });
+        return;
       }
-    });
-    tx();
-    res.json({ ok: true });
-  });
+
+      const db = getDb();
+      const semId = req.auth!.semester.id;
+      const ctx = getAllowedSkillContext(db, req.auth!.user, semId);
+      if (!ctx.cabors.some((c) => c.id === caborId)) {
+        res.status(403).json({ error: 'Anda tidak ditugaskan pada cabang olahraga ini.' });
+        return;
+      }
+
+      const sql = classId
+        ? `SELECT s.id as id, s.id as student_id, s.name as student_name, s.nisn, s.nis, s.gender,
+                  s.class_id, c.name as class_name, s.cabor_id,
+                  COALESCE(hr.sick_days, 0) as sick_days,
+                  COALESCE(hr.permission_days, 0) as permission_days,
+                  COALESCE(hr.absent_days, 0) as absent_days,
+                  COALESCE(hr.wali_note, '') as wali_note,
+                  CASE WHEN hr.id IS NOT NULL THEN 1 ELSE 0 END as has_record
+           FROM students s
+           JOIN classes c ON c.id = s.class_id
+           LEFT JOIN homeroom_records hr ON hr.student_id = s.id AND hr.semester_id = ?
+           WHERE s.is_active = 1 AND s.cabor_id = ? AND s.class_id = ?
+           ORDER BY c.sort_order, s.name`
+        : `SELECT s.id as id, s.id as student_id, s.name as student_name, s.nisn, s.nis, s.gender,
+                  s.class_id, c.name as class_name, s.cabor_id,
+                  COALESCE(hr.sick_days, 0) as sick_days,
+                  COALESCE(hr.permission_days, 0) as permission_days,
+                  COALESCE(hr.absent_days, 0) as absent_days,
+                  COALESCE(hr.wali_note, '') as wali_note,
+                  CASE WHEN hr.id IS NOT NULL THEN 1 ELSE 0 END as has_record
+           FROM students s
+           JOIN classes c ON c.id = s.class_id
+           LEFT JOIN homeroom_records hr ON hr.student_id = s.id AND hr.semester_id = ?
+           WHERE s.is_active = 1 AND s.cabor_id = ?
+           ORDER BY c.sort_order, s.name`;
+
+      const rawRows = (classId
+        ? db.prepare(sql).all(semId, caborId, classId)
+        : db.prepare(sql).all(semId, caborId)) as Array<{
+        id: number;
+        student_id: number;
+        student_name: string;
+        nisn: string;
+        nis: string;
+        gender: 'L' | 'P';
+        class_id: number;
+        class_name: string;
+        cabor_id: number | null;
+        sick_days: number;
+        permission_days: number;
+        absent_days: number;
+        wali_note: string;
+        has_record: number;
+      }>;
+
+      const rows = filterStudentsByAssignment(rawRows, caborId, ctx.assignments);
+
+      res.json({
+        rows,
+        input_open: Boolean(req.auth!.semester.input_open) || hasAnyRole(req.auth!.user, ['admin']),
+      });
+    }
+  );
+
+  router.post(
+    '/homeroom/records',
+    requireRole('admin', 'guru_olahraga', 'pendamping'),
+    (req: AuthedRequest, res) => {
+      const sem = req.auth!.semester;
+      if (!sem.input_open && !hasAnyRole(req.auth!.user, ['admin'])) {
+        res.status(403).json({ error: 'Input data sedang ditutup oleh Administrator.' });
+        return;
+      }
+
+      const { entries } = req.body ?? {};
+      if (!Array.isArray(entries)) {
+        res.status(400).json({ error: 'Data kehadiran latihan dan catatan tidak valid.' });
+        return;
+      }
+
+      const db = getDb();
+      const isFullAccess = hasAnyRole(req.auth!.user, ['admin', 'guru_olahraga']);
+      const ctx = isFullAccess ? null : getAllowedSkillContext(db, req.auth!.user, sem.id);
+      const findStudent = db.prepare(`SELECT id, class_id, cabor_id FROM students WHERE id = ? AND is_active = 1`);
+
+      const preparedEntries: Array<{
+        student_id: number;
+        sick_days: number;
+        permission_days: number;
+        absent_days: number;
+        wali_note: string;
+      }> = [];
+
+      for (const e of entries) {
+        const studentId = Number(e?.student_id);
+        if (!Number.isInteger(studentId) || studentId <= 0) {
+          res.status(400).json({ error: 'ID siswa tidak valid.' });
+          return;
+        }
+
+        const st = findStudent.get(studentId) as
+          | { id: number; class_id: number; cabor_id: number | null }
+          | undefined;
+
+        if (!st) {
+          res.status(403).json({ error: 'Terdapat siswa yang tidak ditemukan atau di luar hak akses Anda.' });
+          return;
+        }
+
+        if (!isFullAccess && ctx) {
+          if (
+            !st.cabor_id ||
+            !ctx.cabors.some((c) => c.id === st.cabor_id) ||
+            filterStudentsByAssignment([st], st.cabor_id, ctx.assignments).length === 0
+          ) {
+            res.status(403).json({
+              error:
+                'Anda tidak memiliki hak akses untuk mengisi kehadiran latihan & catatan siswa di luar cabor penugasan Anda.',
+            });
+            return;
+          }
+        }
+
+        preparedEntries.push({
+          student_id: studentId,
+          sick_days: Math.max(0, parseInt(String(e?.sick_days ?? 0), 10) || 0),
+          permission_days: Math.max(0, parseInt(String(e?.permission_days ?? 0), 10) || 0),
+          absent_days: Math.max(0, parseInt(String(e?.absent_days ?? 0), 10) || 0),
+          wali_note: String(e?.wali_note ?? '').trim(),
+        });
+      }
+
+      const upsert = db.prepare(`
+        INSERT INTO homeroom_records (semester_id, student_id, sick_days, permission_days, absent_days, wali_note, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(semester_id, student_id) DO UPDATE SET
+          sick_days = excluded.sick_days,
+          permission_days = excluded.permission_days,
+          absent_days = excluded.absent_days,
+          wali_note = excluded.wali_note,
+          updated_by = excluded.updated_by,
+          updated_at = CURRENT_TIMESTAMP
+      `);
+
+      const tx = db.transaction(() => {
+        for (const item of preparedEntries) {
+          upsert.run(
+            sem.id,
+            item.student_id,
+            item.sick_days,
+            item.permission_days,
+            item.absent_days,
+            item.wali_note,
+            req.auth!.user.id
+          );
+        }
+      });
+      tx();
+      res.json({ ok: true });
+    }
+  );
 
   router.get('/homeroom/check', (req: AuthedRequest, res) => {
     const classId = Number(req.query.classId);

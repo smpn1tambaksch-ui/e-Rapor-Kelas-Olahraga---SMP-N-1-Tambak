@@ -354,8 +354,8 @@ export const AdminBackupPage: React.FC<{
         <div className="p-5 space-y-4 text-sm">
           <p className="text-slate-600 text-xs leading-relaxed">
             Seluruh data aplikasi (pengguna, siswa, cabor, komponen, rubrik kebugaran, nilai keterampilan, kebugaran,
-            kehadiran, dan catatan wali kelas) tersimpan dalam satu file database SQLite (<code>erapor_kko.db</code>).
-            Unduh salinan berkala untuk arsip aman di laptop atau cloud drive sekolah.
+            kehadiran latihan, dan catatan pendamping cabang olahraga) tersimpan dalam satu file database SQLite (
+            <code>erapor_kko.db</code>). Unduh salinan berkala untuk arsip aman di laptop atau cloud drive sekolah.
           </p>
           <button
             type="button"

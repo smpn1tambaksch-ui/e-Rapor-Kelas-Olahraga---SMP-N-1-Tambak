@@ -14,6 +14,7 @@ import {
 import { apiDownload, apiFetch } from '../api.ts';
 import { evaluateFitnessInput, getFitnessCategory } from '../../shared/fitnessCalc.ts';
 import type {
+  Cabor,
   ClassRoom,
   FitnessCategory,
   FitnessComponent,
@@ -359,13 +360,16 @@ export const HomeroomRecordsPage: React.FC<{
   semester: Semester;
   onNotify: (t: 'success' | 'error', m: string) => void;
 }> = ({ semester, onNotify }) => {
+  const [cabors, setCabors] = useState<Cabor[]>([]);
   const [classes, setClasses] = useState<ClassRoom[]>([]);
+  const [caborId, setCaborId] = useState(0);
   const [classId, setClassId] = useState(0);
   const [rows, setRows] = useState<
     Array<{
       student_id: number;
       student_name: string;
       nisn: string;
+      class_name: string;
       sick_days: number;
       permission_days: number;
       absent_days: number;
@@ -374,41 +378,79 @@ export const HomeroomRecordsPage: React.FC<{
   >([]);
   const [inputOpen, setInputOpen] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [pendingFilter, setPendingFilter] = useState<{ type: 'cabor' | 'class'; value: number } | null>(null);
 
   useEffect(() => {
-    apiFetch<{ classes: ClassRoom[] }>('/api/homeroom/context')
+    apiFetch<{ cabors: Cabor[]; classes: ClassRoom[] }>('/api/homeroom/records/context')
       .then((res) => {
+        setCabors(res.cabors);
         setClasses(res.classes);
-        if (res.classes.length > 0) setClassId(res.classes[0].id);
+        setDirty(false);
+        if (res.cabors.length > 0) {
+          setCaborId(res.cabors[0].id);
+        } else {
+          setCaborId(0);
+          setRows([]);
+        }
+        setClassId(0);
       })
       .catch((err) => onNotify('error', (err as Error).message));
   }, [onNotify, semester.id]);
 
   const load = useCallback(async () => {
-    if (!classId) return;
+    if (!caborId) return;
     try {
+      const qs = new URLSearchParams({ caborId: String(caborId) });
+      if (classId) qs.set('classId', String(classId));
       const data = await apiFetch<{ rows: typeof rows; input_open: boolean }>(
-        `/api/homeroom/records?classId=${classId}`
+        `/api/homeroom/records?${qs.toString()}`
       );
       setRows(data.rows);
       setInputOpen(data.input_open);
+      setDirty(false);
     } catch (err) {
       onNotify('error', (err as Error).message);
     }
-  }, [classId, onNotify]);
+  }, [caborId, classId, onNotify]);
 
   useEffect(() => {
     load();
   }, [load, semester.id]);
 
+  const handleFilterChange = (type: 'cabor' | 'class', value: number) => {
+    if (dirty) {
+      setPendingFilter({ type, value });
+      return;
+    }
+    if (type === 'cabor') {
+      setCaborId(value);
+    } else {
+      setClassId(value);
+    }
+  };
+
+  const confirmFilterChange = () => {
+    if (!pendingFilter) return;
+    setDirty(false);
+    if (pendingFilter.type === 'cabor') {
+      setCaborId(pendingFilter.value);
+    } else {
+      setClassId(pendingFilter.value);
+    }
+    setPendingFilter(null);
+  };
+
   const handleSave = async () => {
+    if (!caborId) return;
     setSaving(true);
     try {
       await apiFetch('/api/homeroom/records', {
         method: 'POST',
-        body: JSON.stringify({ classId, entries: rows }),
+        body: JSON.stringify({ caborId, entries: rows }),
       });
-      onNotify('success', 'Kehadiran dan catatan wali kelas berhasil disimpan.');
+      setDirty(false);
+      onNotify('success', 'Kehadiran latihan dan catatan pendamping cabang olahraga berhasil disimpan.');
       load();
     } catch (err) {
       onNotify('error', (err as Error).message);
@@ -422,21 +464,36 @@ export const HomeroomRecordsPage: React.FC<{
       <div className="bg-[#0B76E5] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <span className="font-bold text-sm flex items-center gap-2">
           <ClipboardCheck className="w-4 h-4" />
-          <span>INPUT KEHADIRAN &amp; CATATAN WALI KELAS ({semester.label})</span>
+          <span>INPUT KEHADIRAN LATIHAN &amp; CATATAN PENDAMPING CABANG OLAHRAGA ({semester.label})</span>
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
-            value={classId}
-            onChange={(e) => setClassId(Number(e.target.value))}
+            aria-label="Pilih Cabang Olahraga"
+            value={caborId}
+            onChange={(e) => handleFilterChange('cabor', Number(e.target.value))}
             className="px-3 py-1 bg-white text-slate-800 rounded text-xs font-semibold"
           >
+            {cabors.length === 0 && <option value={0}>Belum ada cabor ditugaskan</option>}
+            {cabors.map((cb) => (
+              <option key={cb.id} value={cb.id}>
+                {cb.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter Kelas"
+            value={classId}
+            onChange={(e) => handleFilterChange('class', Number(e.target.value))}
+            className="px-3 py-1 bg-white text-slate-800 rounded text-xs font-semibold"
+          >
+            <option value={0}>Semua Kelas</option>
             {classes.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
           </select>
-          {inputOpen && (
+          {inputOpen && rows.length > 0 && (
             <button
               type="button"
               disabled={saving}
@@ -450,84 +507,142 @@ export const HomeroomRecordsPage: React.FC<{
         </div>
       </div>
 
-      <div className="p-4 overflow-x-auto">
+      <div className="p-4 space-y-3 overflow-x-auto">
+        {!inputOpen && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded p-3 text-xs flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Input data sedang ditutup oleh Administrator (mode baca saja).</span>
+          </div>
+        )}
+
+        {dirty && inputOpen && (
+          <div className="bg-sky-50 border border-sky-200 text-sky-900 rounded px-3 py-2 text-xs flex items-center justify-between">
+            <span>Terdapat perubahan yang belum disimpan. Klik tombol Simpan Data untuk menyimpan.</span>
+          </div>
+        )}
+
         <table className="w-full text-left border-collapse text-xs border border-slate-200">
           <thead>
             <tr className="bg-[#0B76E5] text-white">
               <th className="py-2 px-2.5 w-10 text-center border-r border-sky-400/40">No</th>
               <th className="py-2 px-3 min-w-[200px] border-r border-sky-400/40">Nama Siswa</th>
+              <th className="py-2 px-3 min-w-[110px] border-r border-sky-400/40">Kelas</th>
               <th className="py-2 px-2 w-20 text-center border-r border-sky-400/40">Sakit</th>
               <th className="py-2 px-2 w-20 text-center border-r border-sky-400/40">Izin</th>
               <th className="py-2 px-2 w-24 text-center border-r border-sky-400/40">Tanpa Ket.</th>
-              <th className="py-2 px-3 min-w-[280px]">Catatan Wali Kelas</th>
+              <th className="py-2 px-3 min-w-[280px]">Catatan Pendamping Cabang Olahraga</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {rows.map((r, idx) => (
-              <tr key={r.student_id} className="hover:bg-slate-50">
-                <td className="py-2 px-2.5 text-center tabular-nums border-r border-slate-200">{idx + 1}</td>
-                <td className="py-2 px-3 font-medium text-slate-800 border-r border-slate-200">{r.student_name}</td>
-                <td className="py-2 px-2 text-center border-r border-slate-200">
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={!inputOpen}
-                    value={r.sick_days}
-                    onChange={(e) =>
-                      setRows((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, sick_days: Number(e.target.value) } : x))
-                      )
-                    }
-                    className="w-16 px-2 py-1 border border-slate-300 rounded text-center tabular-nums"
-                  />
-                </td>
-                <td className="py-2 px-2 text-center border-r border-slate-200">
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={!inputOpen}
-                    value={r.permission_days}
-                    onChange={(e) =>
-                      setRows((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, permission_days: Number(e.target.value) } : x))
-                      )
-                    }
-                    className="w-16 px-2 py-1 border border-slate-300 rounded text-center tabular-nums"
-                  />
-                </td>
-                <td className="py-2 px-2 text-center border-r border-slate-200">
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={!inputOpen}
-                    value={r.absent_days}
-                    onChange={(e) =>
-                      setRows((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, absent_days: Number(e.target.value) } : x))
-                      )
-                    }
-                    className="w-16 px-2 py-1 border border-slate-300 rounded text-center tabular-nums"
-                  />
-                </td>
-                <td className="py-2 px-2.5">
-                  <textarea
-                    rows={2}
-                    disabled={!inputOpen}
-                    value={r.wali_note}
-                    onChange={(e) =>
-                      setRows((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, wali_note: e.target.value } : x))
-                      )
-                    }
-                    placeholder="Tulis catatan perkembangan sikap, latihan, dan motivasi..."
-                    className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
-                  />
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-8 text-center text-xs text-slate-500">
+                  {cabors.length === 0
+                    ? 'Belum ada cabang olahraga yang ditugaskan kepada Anda pada semester ini.'
+                    : 'Tidak ada siswa aktif pada cabang olahraga dan kelas terpilih.'}
                 </td>
               </tr>
-            ))}
+            ) : (
+              rows.map((r, idx) => (
+                <tr key={r.student_id} className="hover:bg-slate-50">
+                  <td className="py-2 px-2.5 text-center tabular-nums border-r border-slate-200">{idx + 1}</td>
+                  <td className="py-2 px-3 font-medium text-slate-800 border-r border-slate-200">{r.student_name}</td>
+                  <td className="py-2 px-3 text-slate-600 border-r border-slate-200">{r.class_name}</td>
+                  <td className="py-2 px-2 text-center border-r border-slate-200">
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={!inputOpen}
+                      value={r.sick_days}
+                      onChange={(e) => {
+                        const val = Math.max(0, parseInt(e.target.value || '0', 10) || 0);
+                        setDirty(true);
+                        setRows((prev) => prev.map((x, i) => (i === idx ? { ...x, sick_days: val } : x)));
+                      }}
+                      className="w-16 px-2 py-1 border border-slate-300 rounded text-center tabular-nums disabled:bg-slate-100"
+                    />
+                  </td>
+                  <td className="py-2 px-2 text-center border-r border-slate-200">
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={!inputOpen}
+                      value={r.permission_days}
+                      onChange={(e) => {
+                        const val = Math.max(0, parseInt(e.target.value || '0', 10) || 0);
+                        setDirty(true);
+                        setRows((prev) => prev.map((x, i) => (i === idx ? { ...x, permission_days: val } : x)));
+                      }}
+                      className="w-16 px-2 py-1 border border-slate-300 rounded text-center tabular-nums disabled:bg-slate-100"
+                    />
+                  </td>
+                  <td className="py-2 px-2 text-center border-r border-slate-200">
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={!inputOpen}
+                      value={r.absent_days}
+                      onChange={(e) => {
+                        const val = Math.max(0, parseInt(e.target.value || '0', 10) || 0);
+                        setDirty(true);
+                        setRows((prev) => prev.map((x, i) => (i === idx ? { ...x, absent_days: val } : x)));
+                      }}
+                      className="w-16 px-2 py-1 border border-slate-300 rounded text-center tabular-nums disabled:bg-slate-100"
+                    />
+                  </td>
+                  <td className="py-2 px-2.5">
+                    <textarea
+                      rows={2}
+                      disabled={!inputOpen}
+                      value={r.wali_note}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDirty(true);
+                        setRows((prev) => prev.map((x, i) => (i === idx ? { ...x, wali_note: val } : x)));
+                      }}
+                      placeholder="Tulis catatan perkembangan latihan, sikap, dan motivasi siswa pada cabang olahraga ini..."
+                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs disabled:bg-slate-100"
+                    />
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
+
+      {pendingFilter && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-slate-200 overflow-hidden">
+            <div className="bg-[#0B3A6B] text-white px-4 py-3 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+              <h3 className="font-semibold text-sm">Perubahan Belum Disimpan</h3>
+            </div>
+            <div className="p-4 space-y-4 text-xs text-slate-700">
+              <p>
+                Anda memiliki perubahan data kehadiran latihan atau catatan pendamping yang belum disimpan. Jika berpindah
+                filter sekarang, perubahan tersebut akan hilang.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingFilter(null)}
+                  className="px-3 py-1.5 border border-slate-300 rounded text-slate-700 hover:bg-slate-100 font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmFilterChange}
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded font-semibold cursor-pointer"
+                >
+                  Pindah Tanpa Simpan
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
@@ -607,8 +722,8 @@ export const HomeroomCheckPage: React.FC<{
               <th className="py-2 px-3 border-r border-sky-400/40">Cabor</th>
               <th className="py-2 px-3 text-center border-r border-sky-400/40">Nilai Cabor</th>
               <th className="py-2 px-3 text-center border-r border-sky-400/40">Nilai Kebugaran</th>
-              <th className="py-2 px-3 text-center border-r border-sky-400/40">Kehadiran</th>
-              <th className="py-2 px-3 text-center border-r border-sky-400/40">Catatan Wali</th>
+              <th className="py-2 px-3 text-center border-r border-sky-400/40">Kehadiran Latihan</th>
+              <th className="py-2 px-3 text-center border-r border-sky-400/40">Catatan Pendamping</th>
               <th className="py-2 px-3 text-center">NIS/NISN</th>
             </tr>
           </thead>

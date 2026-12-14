@@ -355,11 +355,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onNotify }
                     </li>
                     <li>
                       <strong>Guru Pendamping Cabor</strong>: menginput nilai keterampilan komponen cabor yang
-                      ditugaskan secara manual maupun melalui impor Excel tanpa formula.
+                      ditugaskan (manual atau impor Excel tanpa formula), serta mengisi kehadiran latihan dan catatan
+                      pendamping cabang olahraga.
                     </li>
                     <li>
                       <strong>Wali Kelas</strong>: menginput hasil tes kebugaran (Lari 600m, Lari 40m, Push Up, Sit Up,
-                      Back Up), kehadiran, catatan wali kelas, dan mencetak rapor A4 siswa.
+                      Back Up), memantau kelengkapan penilaian kelas, dan mencetak rapor A4 siswa.
                     </li>
                     <li>
                       <strong>Guru Olahraga</strong>: memantau progres seluruh cabor/kelas dan melihat seluruh nilai.

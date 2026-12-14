@@ -266,7 +266,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
         <div className="p-4">
           <p className="text-xs text-slate-600 mb-3">
-            Rincian Progres Input Keterampilan Cabor, Kebugaran Jasmani, Kehadiran &amp; Catatan Wali Kelas:
+            Rincian Progres Input Keterampilan Cabor, Kebugaran Jasmani, Kehadiran Latihan &amp; Catatan Pendamping
+            Cabang Olahraga:
           </p>
           <div className="overflow-x-auto border border-slate-200 rounded">
             <table className="w-full text-left border-collapse text-sm">

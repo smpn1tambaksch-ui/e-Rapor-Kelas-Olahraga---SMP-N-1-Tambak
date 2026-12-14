@@ -3,11 +3,11 @@
 Aplikasi web full-stack pendamping **e-Rapor SMP** khusus untuk **Kelas Khusus Olahraga (KKO)** SMP Negeri 1 Tambak, Kabupaten Banyumas.
 
 ## Fitur Utama
-- **Multi-Peran & Multi-Semester**: Administrator, Guru Olahraga, Guru Pendamping Cabang Olahraga, dan Wali Kelas (satu pengguna bisa merangkap beberapa peran). Semua data nilai, kehadiran, dan catatan terikat ke semester aktif.
-- **Monitoring Progres Penilaian**: Status kerja per cabor/guru pendamping, kebugaran per kelas/wali kelas, kehadiran/catatan, serta ekspor daftar rincian ke Excel.
+- **Multi-Peran & Multi-Semester**: Administrator, Guru Olahraga, Guru Pendamping Cabang Olahraga, dan Wali Kelas (satu pengguna bisa merangkap beberapa peran). Semua data nilai, kehadiran latihan, dan catatan pendamping terikat ke semester aktif.
+- **Monitoring Progres Penilaian**: Status kerja per cabor/guru pendamping (keterampilan serta kehadiran latihan & catatan), kebugaran per kelas/wali kelas, serta ekspor daftar rincian ke Excel.
 - **Penilaian Keterampilan Cabang Olahraga**: Input manual dan impor Excel (`.xlsx`) dengan penolakan otomatis terhadap sel berisi formula/rumus, perhitungan rata-rata bobot, dan deskripsi capaian otomatis.
 - **Penilaian Kebugaran Jasmani (Putra & Putri)**: Lari 600 m (`mm:ss`), Lari 40 m (`detik`), Push Up, Sit Up, dan Back Up menggunakan rubrik terpisah Putra/Putri yang sepenuhnya dapat diedit Admin.
-- **Cetak Rapor A4 Portrait**: Selaras dengan format e-Rapor SMP umum (kop identitas, Bagian A keterampilan cabor, Bagian B kebugaran jasmani, Bagian C ketidakhadiran & catatan wali, tanda tangan Kepala Sekolah/Wali/Orang Tua, dan nomor halaman lanjutan mulai dari halaman ke-3 atau tanpa nomor).
+- **Cetak Rapor A4 Portrait**: Selaras dengan format e-Rapor SMP umum (kop identitas, Bagian A keterampilan cabor, Bagian B kebugaran jasmani, Bagian C ketidakhadiran latihan & catatan pendamping cabang olahraga, tanda tangan Kepala Sekolah/Wali/Orang Tua, dan nomor halaman lanjutan mulai dari halaman ke-3 atau tanpa nomor).
 - **Database SQLite Satu File**: Tersimpan di `data/erapor_kko.db`, dilengkapi fitur Backup & Restore langsung dari menu Admin.
 
 ## Cara Menjalankan di Laptop (Windows)
