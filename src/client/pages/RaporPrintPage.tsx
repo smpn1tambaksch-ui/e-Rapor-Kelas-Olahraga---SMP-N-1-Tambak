@@ -31,6 +31,48 @@ interface RaporPayload {
   reports: RaporReportItem[];
 }
 
+const LOWERCASE_PARTICLES = new Set(['bin', 'binti', 'van', 'de']);
+
+function formatNameSegment(seg: string): string {
+  if (!seg) return seg;
+  const hasUpper = /[A-Z]/.test(seg);
+  const hasLower = /[a-z]/.test(seg);
+  if (hasUpper && hasLower) return seg;
+  return seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase();
+}
+
+function toProperName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '';
+
+  return trimmed
+    .split(/\s+/)
+    .map((word, wordIdx) => {
+      const match = /^([("']*)([^,;:)("']+)([,;:)("']*)$/.exec(word);
+      const prefix = match ? match[1] : '';
+      const core = match ? match[2] : word;
+      const suffix = match ? match[3] : '';
+
+      const lowerCore = core.toLowerCase();
+      if (wordIdx > 0 && LOWERCASE_PARTICLES.has(lowerCore)) {
+        return prefix + lowerCore + suffix;
+      }
+
+      const formattedCore = core
+        .split('.')
+        .map((dotPart) =>
+          dotPart
+            .split('-')
+            .map((hyphenPart) => formatNameSegment(hyphenPart))
+            .join('-')
+        )
+        .join('.');
+
+      return prefix + formattedCore + suffix;
+    })
+    .join(' ');
+}
+
 export const RaporPrintPage: React.FC<{
   semester: Semester;
   onNotify: (t: 'success' | 'error', m: string) => void;
@@ -246,7 +288,7 @@ export const RaporPrintPage: React.FC<{
                 className="rapor-sheet bg-white mx-auto shadow-md border border-slate-300 p-8 md:p-10 max-w-[210mm] text-black text-[11px] leading-[1.4]"
               >
                 {/* Header Identity Block (aligned with e-Rapor SMP Umum) */}
-                <div className="w-full flex items-start gap-3 mb-4">
+                <div className="w-full flex items-start gap-3 mb-3">
                   {payload.school.logo_data && (
                     <img
                       src={payload.school.logo_data}
@@ -296,9 +338,11 @@ export const RaporPrintPage: React.FC<{
                 </div>
 
                 {/* Main Title */}
-                <h2 className="text-center font-bold text-[13px] tracking-wide uppercase mb-4">
-                  LAPORAN HASIL BELAJAR KELAS KHUSUS OLAHRAGA
-                </h2>
+                <div className="w-full border-t border-black pt-3 mb-3.5 rapor-avoid-break">
+                  <h2 className="text-center font-bold text-[13px] tracking-wide uppercase">
+                    LAPORAN HASIL BELAJAR KELAS KHUSUS OLAHRAGA
+                  </h2>
+                </div>
 
                 {/* Bagian A: Nilai Keterampilan Cabang Olahraga */}
                 <div className="mb-3.5">
@@ -457,8 +501,10 @@ export const RaporPrintPage: React.FC<{
                       </div>
                       <div>Wali Kelas</div>
                       <div className="h-11" />
-                      <div className="font-bold underline uppercase">
-                        {payload.classInfo.wali_name || '................................'}
+                      <div className="font-bold underline">
+                        {payload.classInfo.wali_name?.trim()
+                          ? toProperName(payload.classInfo.wali_name)
+                          : '................................'}
                       </div>
                       <div className="tabular-nums">
                         {payload.classInfo.wali_nip ? `NIP ${payload.classInfo.wali_nip}` : 'NIP -'}
