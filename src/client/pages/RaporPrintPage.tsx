@@ -442,54 +442,51 @@ export const RaporPrintPage: React.FC<{
                   </div>
                 </div>
 
-                {/* Tanggapan Orang Tua */}
-                <div className="border border-black mb-4 rapor-avoid-break">
-                  <div className="border-b border-black py-1 px-2 font-bold text-center bg-slate-100 text-[10.5px]">
-                    Tanggapan Orang Tua/Wali Murid
-                  </div>
-                  <div className="h-10" />
-                </div>
-
-                {/* Signature Block matching Rapor PDF */}
+                {/* Signature Block matching e-Rapor SMP */}
                 <div className="rapor-avoid-break mt-4 text-[10.5px]">
-                  <div className="grid grid-cols-3 gap-4 items-end">
-                    <div>
+                  {/* Baris pertama: Orang Tua Murid (kiri) & Wali Kelas (kanan) */}
+                  <div className="flex justify-between items-start gap-6">
+                    <div className="text-left">
                       <div>Orang Tua Murid</div>
                       <div className="h-14" />
-                      <div>......................................</div>
+                      <div className="underline">......................................</div>
                     </div>
-                    <div className="text-center relative">
-                      <div>Kepala Sekolah</div>
-                      <div className="h-14 flex items-center justify-center relative">
-                        {payload.school.stamp_data && (
-                          <img
-                            src={payload.school.stamp_data}
-                            alt="Stempel"
-                            className="h-14 object-contain opacity-80 absolute left-4"
-                          />
-                        )}
-                        {payload.school.headmaster_sign_data && (
-                          <img
-                            src={payload.school.headmaster_sign_data}
-                            alt="TTD Kepala Sekolah"
-                            className="h-12 object-contain"
-                          />
-                        )}
-                      </div>
-                      <div className="font-bold underline">{payload.school.headmaster_name}</div>
-                      <div className="tabular-nums">NIP {payload.school.headmaster_nip}</div>
-                    </div>
-                    <div>
+                    <div className="text-left shrink-0">
                       <div>
                         {payload.semester.report_place || 'Tambak'}, {payload.semester.report_date || '18 Desember 2026'}
                       </div>
                       <div>Wali Kelas</div>
                       <div className="h-11" />
-                      <div className="font-bold underline">{payload.classInfo.wali_name || '................................'}</div>
+                      <div className="font-bold underline uppercase">
+                        {payload.classInfo.wali_name || '................................'}
+                      </div>
                       <div className="tabular-nums">
                         {payload.classInfo.wali_nip ? `NIP ${payload.classInfo.wali_nip}` : 'NIP -'}
                       </div>
                     </div>
+                  </div>
+
+                  {/* Baris kedua: Kepala Sekolah (tengah halaman) */}
+                  <div className="mt-4 flex flex-col items-center text-center">
+                    <div>Kepala Sekolah</div>
+                    <div className="h-14 flex items-center justify-center relative min-w-[180px]">
+                      {payload.school.stamp_data && (
+                        <img
+                          src={payload.school.stamp_data}
+                          alt="Stempel"
+                          className="h-14 object-contain opacity-80 absolute left-2"
+                        />
+                      )}
+                      {payload.school.headmaster_sign_data && (
+                        <img
+                          src={payload.school.headmaster_sign_data}
+                          alt="TTD Kepala Sekolah"
+                          className="h-12 object-contain"
+                        />
+                      )}
+                    </div>
+                    <div className="font-bold underline">{payload.school.headmaster_name}</div>
+                    <div className="tabular-nums">NIP {payload.school.headmaster_nip}</div>
                   </div>
                 </div>
 
