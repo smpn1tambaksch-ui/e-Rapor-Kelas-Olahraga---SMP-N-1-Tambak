@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeftRight,
   Building2,
   Check,
@@ -39,6 +40,8 @@ interface DashboardPageProps {
   user: AuthUser;
   semester: Semester;
   school: SchoolInfo;
+  freshDatabase?: boolean;
+  onDismissFreshDb?: () => void;
   onSemesterUpdated: (sem: Semester) => void;
   onNotify: (type: 'success' | 'error', msg: string) => void;
   monitoringOnly?: boolean;
@@ -48,6 +51,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   user,
   semester,
   school,
+  freshDatabase = false,
+  onDismissFreshDb,
   onSemesterUpdated,
   onNotify,
   monitoringOnly = false,
@@ -151,6 +156,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   return (
     <div className="space-y-5">
+      {!monitoringOnly && isAdmin && freshDatabase && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-300 text-red-800 rounded-lg px-4 py-3 flex items-start justify-between gap-3 shadow-sm"
+        >
+          <div className="flex items-start gap-2.5 text-xs md:text-sm">
+            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <span>
+              Database baru dibuat dengan data default. Jika sebelumnya sudah ada data, kemungkinan lokasi penyimpanan
+              berubah. Pulihkan dari Backup &amp; Restore.
+            </span>
+          </div>
+          {onDismissFreshDb && (
+            <button
+              type="button"
+              onClick={onDismissFreshDb}
+              aria-label="Tutup peringatan"
+              className="p-1 text-red-600 hover:bg-red-100 rounded shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Welcome Banner + Toggle Input Nilai */}
       {!monitoringOnly && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

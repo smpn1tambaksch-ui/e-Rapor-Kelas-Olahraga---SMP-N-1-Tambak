@@ -22,10 +22,15 @@ import type {
   UserRole,
 } from '../shared/types.ts';
 import {
+  BACKUPS_DIR,
   DB_PATH,
+  clearFreshDatabase,
+  formatBackupTimestamp,
   getDb,
   hashPassword,
+  isFreshDatabase,
   parseRoles,
+  purgeExpiredSessions,
   recalculateAllFitnessScores,
   resetDbConnection,
   verifyPassword,
@@ -106,7 +111,9 @@ function authMiddleware(req: AuthedRequest, res: Response, next: NextFunction): 
     (db.prepare(`SELECT * FROM semesters WHERE id = ?`).get(session.semester_id) as Semester | undefined) ||
     getActiveSemester(db);
 
-  db.prepare(`UPDATE sessions SET last_active_at = CURRENT_TIMESTAMP WHERE token = ?`).run(token);
+  db.prepare(
+    `UPDATE sessions SET last_active_at = CURRENT_TIMESTAMP, expires_at = datetime('now', '+7 days') WHERE token = ?`
+  ).run(token);
   db.prepare(`UPDATE users SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?`).run(userRow.id);
 
   const authUser: AuthUser = {
@@ -617,9 +624,11 @@ export function createApiRouter(): express.Router {
       return;
     }
 
+    purgeExpiredSessions(db);
+
     const token = crypto.randomBytes(32).toString('hex');
     db.prepare(
-      `INSERT INTO sessions (token, user_id, semester_id, expires_at) VALUES (?, ?, ?, datetime('now', '+12 hours'))`
+      `INSERT INTO sessions (token, user_id, semester_id, expires_at) VALUES (?, ?, ?, datetime('now', '+7 days'))`
     ).run(token, userRow.id, semester.id);
 
     db.prepare(`UPDATE users SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?`).run(userRow.id);
@@ -638,7 +647,7 @@ export function createApiRouter(): express.Router {
       photo_data: userRow.photo_data,
     };
 
-    res.json({ token, user, semester, school });
+    res.json({ token, user, semester, school, freshDatabase: isFreshDatabase() });
   });
 
   // ---------------- AUTHENTICATED ROUTES ----------------
@@ -659,7 +668,13 @@ export function createApiRouter(): express.Router {
       semester: req.auth!.semester,
       school,
       semesters,
+      freshDatabase: isFreshDatabase(),
     });
+  });
+
+  router.post('/admin/dismiss-fresh-banner', requireRole('admin'), (_req, res) => {
+    clearFreshDatabase();
+    res.json({ ok: true });
   });
 
   router.post('/auth/change-password', (req: AuthedRequest, res) => {
@@ -949,6 +964,10 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Username, password, nama lengkap, dan minimal satu peran wajib diisi.' });
       return;
     }
+    if (String(password).length < 6) {
+      res.status(400).json({ error: 'Password minimal 6 karakter.' });
+      return;
+    }
     const db = getDb();
     try {
       const info = db
@@ -975,28 +994,60 @@ export function createApiRouter(): express.Router {
     const id = Number(req.params.id);
     const { full_name, nip, email, phone, roles, is_active, password } = req.body ?? {};
     const db = getDb();
-    if (password && typeof password === 'string' && password.length >= 6) {
-      db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(hashPassword(password), id);
+    const existing = db.prepare(`SELECT id, username FROM users WHERE id = ?`).get(id) as
+      | { id: number; username: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+      return;
     }
-    db.prepare(
-      `UPDATE users SET
-        full_name = COALESCE(?, full_name),
-        nip = COALESCE(?, nip),
-        email = COALESCE(?, email),
-        phone = COALESCE(?, phone),
-        roles_json = COALESCE(?, roles_json),
-        is_active = COALESCE(?, is_active)
-      WHERE id = ?`
-    ).run(
-      full_name ?? null,
-      nip ?? null,
-      email ?? null,
-      phone ?? null,
-      Array.isArray(roles) ? JSON.stringify(roles) : null,
-      is_active !== undefined ? (is_active ? 1 : 0) : null,
-      id
-    );
-    res.json({ ok: true });
+    if (password !== undefined && password !== null && String(password) !== '') {
+      if (typeof password !== 'string' || password.length < 6) {
+        res.status(400).json({ error: 'Password baru minimal 6 karakter.' });
+        return;
+      }
+    }
+    if (Array.isArray(roles) && roles.length === 0) {
+      res.status(400).json({ error: 'Pengguna harus memiliki minimal satu peran.' });
+      return;
+    }
+    if (full_name !== undefined && (!full_name || !String(full_name).trim())) {
+      res.status(400).json({ error: 'Nama lengkap wajib diisi.' });
+      return;
+    }
+
+    try {
+      const tx = db.transaction(() => {
+        if (typeof password === 'string' && password.length >= 6) {
+          db.prepare(`UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`).run(
+            hashPassword(password),
+            id
+          );
+        }
+        db.prepare(
+          `UPDATE users SET
+            full_name = COALESCE(?, full_name),
+            nip = COALESCE(?, nip),
+            email = COALESCE(?, email),
+            phone = COALESCE(?, phone),
+            roles_json = COALESCE(?, roles_json),
+            is_active = COALESCE(?, is_active)
+          WHERE id = ?`
+        ).run(
+          typeof full_name === 'string' ? full_name.trim() : null,
+          typeof nip === 'string' ? nip.trim() : null,
+          typeof email === 'string' ? email.trim() : null,
+          typeof phone === 'string' ? phone.trim() : null,
+          Array.isArray(roles) ? JSON.stringify(roles) : null,
+          is_active !== undefined ? (is_active ? 1 : 0) : null,
+          id
+        );
+      });
+      tx();
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: `Gagal memperbarui pengguna: ${(err as Error).message}` });
+    }
   });
 
   router.delete('/users/:id', requireRole('admin'), (req: AuthedRequest, res) => {
@@ -1139,29 +1190,42 @@ export function createApiRouter(): express.Router {
     const id = Number(req.params.id);
     const { name, level, fase, sort_order, wali_user_id } = req.body ?? {};
     const db = getDb();
-    db.prepare(
-      `UPDATE classes SET
-        name = COALESCE(?, name),
-        level = COALESCE(?, level),
-        fase = COALESCE(?, fase),
-        sort_order = COALESCE(?, sort_order)
-      WHERE id = ?`
-    ).run(name ?? null, level ?? null, fase ?? null, sort_order !== undefined ? Number(sort_order) : null, id);
-
-    if (wali_user_id !== undefined) {
-      if (wali_user_id) {
+    try {
+      const tx = db.transaction(() => {
         db.prepare(
-          `INSERT INTO class_wali_assignments (semester_id, class_id, user_id) VALUES (?, ?, ?)
-           ON CONFLICT(semester_id, class_id) DO UPDATE SET user_id = excluded.user_id`
-        ).run(req.auth!.semester.id, id, Number(wali_user_id));
-      } else {
-        db.prepare(`DELETE FROM class_wali_assignments WHERE semester_id = ? AND class_id = ?`).run(
-          req.auth!.semester.id,
+          `UPDATE classes SET
+            name = COALESCE(?, name),
+            level = COALESCE(?, level),
+            fase = COALESCE(?, fase),
+            sort_order = COALESCE(?, sort_order)
+          WHERE id = ?`
+        ).run(
+          typeof name === 'string' ? name.trim() : null,
+          typeof level === 'string' ? level.trim() : null,
+          typeof fase === 'string' ? fase.trim() : null,
+          sort_order !== undefined ? Number(sort_order) : null,
           id
         );
-      }
+
+        if (wali_user_id !== undefined) {
+          if (wali_user_id) {
+            db.prepare(
+              `INSERT INTO class_wali_assignments (semester_id, class_id, user_id) VALUES (?, ?, ?)
+               ON CONFLICT(semester_id, class_id) DO UPDATE SET user_id = excluded.user_id`
+            ).run(req.auth!.semester.id, id, Number(wali_user_id));
+          } else {
+            db.prepare(`DELETE FROM class_wali_assignments WHERE semester_id = ? AND class_id = ?`).run(
+              req.auth!.semester.id,
+              id
+            );
+          }
+        }
+      });
+      tx();
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: `Gagal memperbarui kelas: ${(err as Error).message}` });
     }
-    res.json({ ok: true });
   });
 
   router.delete('/classes/:id', requireRole('admin'), (req, res) => {
@@ -1649,18 +1713,31 @@ export function createApiRouter(): express.Router {
       return;
     }
     const db = getDb();
+    const semId = req.auth!.semester.id;
+    const uid = Number(user_id);
+    const cid = Number(cabor_id);
+    const clId = class_id ? Number(class_id) : null;
+    const stJson = Array.isArray(student_ids) && student_ids.length > 0 ? JSON.stringify(student_ids) : null;
+
+    if (!stJson) {
+      const dup = db
+        .prepare(
+          `SELECT id FROM pendamping_assignments
+           WHERE semester_id = ? AND user_id = ? AND cabor_id = ? AND COALESCE(class_id, 0) = COALESCE(?, 0) AND student_ids_json IS NULL`
+        )
+        .get(semId, uid, cid, clId) as { id: number } | undefined;
+      if (dup) {
+        res.status(400).json({ error: 'Penugasan guru pendamping yang sama sudah ada.' });
+        return;
+      }
+    }
+
     const info = db
       .prepare(
         `INSERT INTO pendamping_assignments (semester_id, user_id, cabor_id, class_id, student_ids_json)
          VALUES (?, ?, ?, ?, ?)`
       )
-      .run(
-        req.auth!.semester.id,
-        Number(user_id),
-        Number(cabor_id),
-        class_id ? Number(class_id) : null,
-        Array.isArray(student_ids) && student_ids.length > 0 ? JSON.stringify(student_ids) : null
-      );
+      .run(semId, uid, cid, clId, stJson);
     res.json({ id: Number(info.lastInsertRowid) });
   });
 
@@ -3262,7 +3339,7 @@ export function createApiRouter(): express.Router {
     res.send(buf);
   });
 
-  router.post('/backup/restore', requireRole('admin'), upload.single('file'), (req, res) => {
+  router.post('/backup/restore', requireRole('admin'), upload.single('file'), async (req, res) => {
     if (!req.file || req.file.buffer.length < 100) {
       res.status(400).json({ error: 'File backup database tidak valid.' });
       return;
@@ -3274,16 +3351,36 @@ export function createApiRouter(): express.Router {
     }
 
     try {
+      // Simpan cadangan database aktif sebelum menimpa
+      const activeDb = getDb();
+      if (!fs.existsSync(BACKUPS_DIR)) {
+        fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+      }
+      activeDb.pragma('wal_checkpoint(TRUNCATE)');
+      const preRestoreFilename = `sebelum_restore_${formatBackupTimestamp(new Date(), true)}.db`;
+      const preRestorePath = path.resolve(BACKUPS_DIR, preRestoreFilename);
+      if (preRestorePath.startsWith(BACKUPS_DIR + path.sep)) {
+        await activeDb.backup(preRestorePath);
+      }
+
       resetDbConnection();
       const walPath = `${DB_PATH}-wal`;
       const shmPath = `${DB_PATH}-shm`;
       if (fs.existsSync(walPath)) fs.unlinkSync(walPath);
       if (fs.existsSync(shmPath)) fs.unlinkSync(shmPath);
       fs.writeFileSync(DB_PATH, req.file.buffer);
-      // Reopen & verify
-      const db = getDb();
-      db.prepare(`SELECT COUNT(*) FROM users`).get();
-      res.json({ ok: true, message: 'Database berhasil dipulihkan. Silakan muat ulang atau login kembali jika sesi berubah.' });
+
+      // Reopen, verify, clear stale sessions, and mark seeded_at
+      const restoredDb = getDb();
+      restoredDb.prepare(`SELECT COUNT(*) FROM users`).get();
+      restoredDb.prepare(`DELETE FROM sessions`).run();
+      restoredDb.prepare(`INSERT OR IGNORE INTO app_meta (key, value) VALUES ('seeded_at', datetime('now'))`).run();
+      clearFreshDatabase();
+
+      res.json({
+        ok: true,
+        message: 'Database berhasil dipulihkan. Silakan login kembali menggunakan akun pada database yang dipulihkan.',
+      });
     } catch (err) {
       res.status(500).json({ error: `Gagal memulihkan database: ${(err as Error).message}` });
     }

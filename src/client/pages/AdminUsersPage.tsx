@@ -31,8 +31,9 @@ const ROLE_OPTIONS: Array<{ key: UserRole; label: string }> = [
 
 export const AdminUsersPage: React.FC<{
   title?: string;
+  onUsersChanged?: () => void;
   onNotify: (type: 'success' | 'error', msg: string) => void;
-}> = ({ title = 'DATA PENGGUNA & GURU', onNotify }) => {
+}> = ({ title = 'DATA PENGGUNA & GURU', onUsersChanged, onNotify }) => {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -127,6 +128,7 @@ export const AdminUsersPage: React.FC<{
       }
       setModalOpen(false);
       loadUsers();
+      onUsersChanged?.();
     } catch (err) {
       onNotify('error', (err as Error).message);
     }

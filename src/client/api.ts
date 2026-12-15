@@ -1,11 +1,45 @@
-let authToken: string | null = null;
+const TOKEN_STORAGE_KEY = 'erapor_kko_token';
+
+function readStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+let authToken: string | null = readStoredToken();
+let unauthorizedHandler: (() => void) | null = null;
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 export function setAuthToken(token: string | null): void {
   authToken = token;
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getAuthToken(): string | null {
   return authToken;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -32,7 +66,11 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     } catch {
       // ignore json parse failure
     }
-    throw new Error(message);
+    if (res.status === 401 && !url.includes('/auth/login')) {
+      setAuthToken(null);
+      unauthorizedHandler?.();
+    }
+    throw new ApiError(message, res.status);
   }
 
   return res.json() as Promise<T>;
@@ -52,7 +90,11 @@ export async function apiDownload(url: string, fallbackFilename: string): Promis
     } catch {
       // ignore
     }
-    throw new Error(msg);
+    if (res.status === 401) {
+      setAuthToken(null);
+      unauthorizedHandler?.();
+    }
+    throw new ApiError(msg, res.status);
   }
   const blob = await res.blob();
   const disp = res.headers.get('Content-Disposition') || '';

@@ -1207,6 +1207,9 @@ const AssignmentsCrud: React.FC<{ onNotify: (t: 'success' | 'error', m: string) 
         }),
       });
       onNotify('success', 'Penugasan guru pendamping ditambahkan.');
+      setUserId('');
+      setCaborId('');
+      setClassId('');
       load();
     } catch (err) {
       onNotify('error', (err as Error).message);
@@ -1240,8 +1243,13 @@ const AssignmentsCrud: React.FC<{ onNotify: (t: 'success' | 'error', m: string) 
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiFetch(`/api/assignments/${a.id}`, { method: 'DELETE' });
-                        load();
+                        try {
+                          await apiFetch(`/api/assignments/${a.id}`, { method: 'DELETE' });
+                          onNotify('success', 'Penugasan guru pendamping dihapus.');
+                          load();
+                        } catch (err) {
+                          onNotify('error', (err as Error).message);
+                        }
                       }}
                       className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
                     >

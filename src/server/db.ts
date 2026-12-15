@@ -1,7 +1,9 @@
+import 'dotenv/config';
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { evaluateFitnessInput } from '../shared/fitnessCalc.ts';
 import type {
   FitnessComponent,
@@ -11,10 +13,26 @@ import type {
 } from '../shared/types.ts';
 import { SEED_CABOR, SEED_STUDENTS, generateRunRubricRows } from './seedData.ts';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const PROJECT_ROOT = path.resolve(__dirname, '../..');
+export const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : path.resolve(PROJECT_ROOT, 'data');
 export const DB_PATH = path.join(DATA_DIR, 'erapor_kko.db');
+export const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 
 let dbInstance: Database.Database | null = null;
+let freshDatabaseFlag = false;
+let autoBackupTimer: ReturnType<typeof setInterval> | null = null;
+
+export function isFreshDatabase(): boolean {
+  return freshDatabaseFlag;
+}
+
+export function clearFreshDatabase(): void {
+  freshDatabaseFlag = false;
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -42,6 +60,7 @@ export function getDb(): Database.Database {
     dbInstance.pragma('foreign_keys = ON');
     ensureSchema(dbInstance);
     seedIfEmpty(dbInstance);
+    console.log(`[DB] Database SQLite aktif: ${DB_PATH}`);
   }
   return dbInstance;
 }
@@ -280,12 +299,32 @@ function ensureSchema(db: Database.Database): void {
       expires_at TEXT NOT NULL,
       last_active_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS app_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL DEFAULT ''
+    );
   `);
 }
 
 function seedIfEmpty(db: Database.Database): void {
   const userCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
-  if (userCount > 0) return;
+  const seededMeta = db.prepare(`SELECT value FROM app_meta WHERE key = 'seeded_at'`).get() as
+    | { value: string }
+    | undefined;
+
+  if (userCount > 0) {
+    if (!seededMeta) {
+      db.prepare(`INSERT OR IGNORE INTO app_meta (key, value) VALUES ('seeded_at', datetime('now'))`).run();
+    }
+    freshDatabaseFlag = false;
+    return;
+  }
+
+  if (seededMeta) {
+    freshDatabaseFlag = false;
+    return;
+  }
 
   const insertAll = db.transaction(() => {
     // 1. School info
@@ -449,9 +488,70 @@ function seedIfEmpty(db: Database.Database): void {
         }
       }
     });
+
+    db.prepare(`INSERT OR IGNORE INTO app_meta (key, value) VALUES ('seeded_at', datetime('now'))`).run();
   });
 
   insertAll();
+  freshDatabaseFlag = true;
+}
+
+export function formatBackupTimestamp(date = new Date(), withSeconds = false): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const base = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}`;
+  return withSeconds ? `${base}${pad(date.getSeconds())}` : base;
+}
+
+export async function runAutoBackup(): Promise<string> {
+  const db = getDb();
+  if (!fs.existsSync(BACKUPS_DIR)) {
+    fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  }
+  db.pragma('wal_checkpoint(TRUNCATE)');
+
+  const filename = `erapor_kko_${formatBackupTimestamp(new Date())}.db`;
+  const targetPath = path.resolve(BACKUPS_DIR, filename);
+  if (!targetPath.startsWith(BACKUPS_DIR + path.sep)) {
+    throw new Error('Lokasi file backup tidak valid.');
+  }
+
+  await db.backup(targetPath);
+
+  const autoBackups = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((name) => /^erapor_kko_\d{8}_\d{4}\.db$/.test(name))
+    .map((name) => {
+      const fullPath = path.join(BACKUPS_DIR, name);
+      const stat = fs.statSync(fullPath);
+      return { name, fullPath, mtimeMs: stat.mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+
+  for (const oldFile of autoBackups.slice(14)) {
+    try {
+      fs.unlinkSync(oldFile.fullPath);
+    } catch {
+      // ignore unlink error on locked file
+    }
+  }
+
+  return targetPath;
+}
+
+export function startAutoBackupScheduler(): void {
+  if (autoBackupTimer) return;
+  const sixHoursMs = 6 * 60 * 60 * 1000;
+  autoBackupTimer = setInterval(() => {
+    void runAutoBackup().catch((err) => {
+      console.error('[Backup] Auto-backup berkala gagal:', err);
+    });
+  }, sixHoursMs);
+  autoBackupTimer.unref();
+}
+
+export function purgeExpiredSessions(db = getDb()): number {
+  const info = db.prepare(`DELETE FROM sessions WHERE datetime(expires_at) <= datetime('now')`).run();
+  return info.changes;
 }
 
 export function recalculateAllFitnessScores(db: Database.Database, semesterId?: number): void {
